@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createDb } from './db.js';
+import { createDbFromEnv } from './db.js';
 import { createWebhookHandler } from './webhook.js';
 import { getRuns, getState, getStats } from './stats.js';
 
@@ -16,14 +16,26 @@ export function createApp(db, secret) {
   const app = express();
   app.disable('x-powered-by');
   app.post('/webhooks/calls', express.raw({ type: '*/*', limit: '1mb' }), createWebhookHandler(db, secret));
-  app.get('/api/stats', (req, res) => {
-    res.json(getStats(db, req.query.run_id));
+  app.get('/api/stats', async (req, res, next) => {
+    try {
+      res.json(await getStats(db, req.query.run_id));
+    } catch (err) {
+      next(err);
+    }
   });
-  app.get('/api/runs', (req, res) => {
-    res.json({ runs: getRuns(db) });
+  app.get('/api/runs', async (req, res, next) => {
+    try {
+      res.json({ runs: await getRuns(db) });
+    } catch (err) {
+      next(err);
+    }
   });
-  app.get('/api/state', (req, res) => {
-    res.json(getState(db, req.query.run_id));
+  app.get('/api/state', async (req, res, next) => {
+    try {
+      res.json(await getState(db, req.query.run_id));
+    } catch (err) {
+      next(err);
+    }
   });
   app.use(express.static(publicDir));
   app.get('/health', (req, res) => {
@@ -40,7 +52,7 @@ export function createApp(db, secret) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT) || 3000;
-  const db = createDb(process.env.DATABASE_PATH || 'data/app.db');
+  const db = await createDbFromEnv();
   const app = createApp(db, process.env.WEBHOOK_SECRET);
   app.listen(port, '0.0.0.0', () => {
     console.log(`Dashboard: http://localhost:${port}/`);

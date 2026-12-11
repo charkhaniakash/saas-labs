@@ -18,12 +18,12 @@ function sign(body) {
 }
 
 async function startServer(t) {
-  const db = createDb(':memory:');
+  const db = await createDb(':memory:');
   const server = createApp(db, SECRET).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(() => {
+  t.after(async () => {
     server.close();
-    db.close();
+    await db.close();
   });
   return `http://127.0.0.1:${server.address().port}`;
 }

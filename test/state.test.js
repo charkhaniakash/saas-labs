@@ -14,12 +14,12 @@ function sign(body) {
 }
 
 async function startServer(t) {
-  const db = createDb(':memory:');
+  const db = await createDb(':memory:');
   const server = createApp(db, SECRET).listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
-  t.after(() => {
+  t.after(async () => {
     server.close();
-    db.close();
+    await db.close();
   });
   return `http://127.0.0.1:${server.address().port}`;
 }
@@ -94,14 +94,14 @@ test('recent calls carry derived outcomes sorted by last activity', async (t) =>
   assert.equal(state.agents.length, 0);
 });
 
-test('latest run tie-breaks by insertion order when received times are equal', () => {
-  const db = createDb(':memory:');
-  const insert = db.prepare('INSERT INTO runs (run_id, max_occurred_at_ms, first_received_at_ms, last_received_at_ms) VALUES (?, ?, ?, ?)');
-  insert.run('first', 1000, 5000, 5000);
-  insert.run('second', 1000, 5000, 5000);
-  assert.deepEqual(getRuns(db).map((r) => r.run_id), ['second', 'first']);
-  assert.equal(getState(db, undefined).run_id, 'second');
-  db.close();
+test('latest run tie-breaks by insertion order when received times are equal', async () => {
+  const db = await createDb(':memory:');
+  const insert = 'INSERT INTO runs (run_id, max_occurred_at_ms, first_received_at_ms, last_received_at_ms) VALUES (?, ?, ?, ?)';
+  await db.execute(insert, ['first', 1000, 5000, 5000]);
+  await db.execute(insert, ['second', 1000, 5000, 5000]);
+  assert.deepEqual((await getRuns(db)).map((r) => r.run_id), ['second', 'first']);
+  assert.equal((await getState(db, undefined)).run_id, 'second');
+  await db.close();
 });
 
 test('runs list is newest-activity first with call counts', async (t) => {

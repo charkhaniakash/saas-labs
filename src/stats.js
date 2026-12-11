@@ -2,10 +2,10 @@ function round1(value) {
   return Math.round(value * 10) / 10;
 }
 
-export function getStats(db, runId) {
+export async function getStats(db, runId) {
   const rid = typeof runId === 'string' ? runId : '';
 
-  const callRow = db.prepare(`
+  const callRow = await db.queryOne(`
     SELECT
       COUNT(*) AS total_calls,
       COALESCE(SUM(CASE WHEN answered_at_ms IS NOT NULL THEN 1 ELSE 0 END), 0) AS answered,
@@ -29,15 +29,15 @@ export function getStats(db, runId) {
         THEN 1 ELSE 0 END), 0) AS sla_met
     FROM calls
     WHERE run_id = ?
-  `).get(rid);
+  `, [rid]);
 
   const agents = { available: 0, on_call: 0, break: 0, offline: 0 };
-  const agentRows = db.prepare(`
+  const agentRows = await db.queryAll(`
     SELECT status, COUNT(*) AS n
     FROM agents
     WHERE run_id = ?
     GROUP BY status
-  `).all(rid);
+  `, [rid]);
   for (const row of agentRows) {
     if (row.status in agents) agents[row.status] = row.n;
   }
@@ -58,8 +58,8 @@ export function getStats(db, runId) {
   };
 }
 
-export function getRuns(db) {
-  return db.prepare(`
+export async function getRuns(db) {
+  return db.queryAll(`
     SELECT
       r.run_id,
       r.max_occurred_at_ms,
@@ -69,13 +69,13 @@ export function getRuns(db) {
     LEFT JOIN calls c ON c.run_id = r.run_id
     GROUP BY r.run_id
     ORDER BY r.last_received_at_ms DESC, r.rowid DESC
-  `).all();
+  `);
 }
 
-function latestRunId(db) {
-  const row = db.prepare(`
+async function latestRunId(db) {
+  const row = await db.queryOne(`
     SELECT run_id FROM runs ORDER BY last_received_at_ms DESC, rowid DESC LIMIT 1
-  `).get();
+  `);
   return row ? row.run_id : null;
 }
 
@@ -92,29 +92,29 @@ function waitSeconds(fromMs, toMs) {
   return (toMs - fromMs) / 1000;
 }
 
-export function getState(db, runId) {
-  const rid = typeof runId === 'string' && runId.length > 0 ? runId : latestRunId(db);
+export async function getState(db, runId) {
+  const rid = typeof runId === 'string' && runId.length > 0 ? runId : await latestRunId(db);
 
   if (!rid) {
     return {
       run_id: null,
       clock_ms: null,
-      stats: getStats(db, ''),
+      stats: await getStats(db, ''),
       waiting_calls: [],
       agents: [],
       recent_calls: [],
     };
   }
 
-  const runRow = db.prepare('SELECT max_occurred_at_ms FROM runs WHERE run_id = ?').get(rid);
+  const runRow = await db.queryOne('SELECT max_occurred_at_ms FROM runs WHERE run_id = ?', [rid]);
   const clockMs = runRow ? runRow.max_occurred_at_ms : null;
 
-  const waitingCalls = db.prepare(`
+  const waitingCalls = (await db.queryAll(`
     SELECT call_id, from_number, queue, queued_at_ms, agent_id
     FROM calls
     WHERE run_id = ? AND answered_at_ms IS NULL AND ended_at_ms IS NULL
     ORDER BY queued_at_ms IS NULL, queued_at_ms ASC
-  `).all(rid).map((call) => ({
+  `, [rid])).map((call) => ({
     call_id: call.call_id,
     from_number: call.from_number,
     queue: call.queue,
@@ -123,21 +123,21 @@ export function getState(db, runId) {
     agent_id: call.agent_id,
   }));
 
-  const agents = db.prepare(`
+  const agents = await db.queryAll(`
     SELECT agent_id, name, status, status_at_ms
     FROM agents
     WHERE run_id = ?
     ORDER BY name IS NULL, name ASC, agent_id ASC
-  `).all(rid);
+  `, [rid]);
 
-  const recentCalls = db.prepare(`
+  const recentCalls = (await db.queryAll(`
     SELECT call_id, from_number, queue, agent_id,
       queued_at_ms, answered_at_ms, ended_at_ms, end_reason
     FROM calls
     WHERE run_id = ?
     ORDER BY COALESCE(ended_at_ms, answered_at_ms, queued_at_ms, 0) DESC
     LIMIT 20
-  `).all(rid).map((call) => ({
+  `, [rid])).map((call) => ({
     call_id: call.call_id,
     from_number: call.from_number,
     queue: call.queue,
@@ -153,7 +153,7 @@ export function getState(db, runId) {
   return {
     run_id: rid,
     clock_ms: clockMs,
-    stats: getStats(db, rid),
+    stats: await getStats(db, rid),
     waiting_calls: waitingCalls,
     agents,
     recent_calls: recentCalls,

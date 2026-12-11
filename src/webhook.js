@@ -67,21 +67,20 @@ export function validateEvent(event) {
   return normalized;
 }
 
-function prepareStatements(db) {
-  return {
-    insertEvent: db.prepare(`
+const SQL = {
+    insertEvent: `
       INSERT OR IGNORE INTO events
         (run_id, event_id, type, occurred_at_ms, call_id, agent_id, payload, received_at_ms)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `),
-    upsertRun: db.prepare(`
+    `,
+    upsertRun: `
       INSERT INTO runs (run_id, max_occurred_at_ms, first_received_at_ms, last_received_at_ms)
       VALUES (?, ?, ?, ?)
       ON CONFLICT (run_id) DO UPDATE SET
         max_occurred_at_ms = MAX(runs.max_occurred_at_ms, excluded.max_occurred_at_ms),
         last_received_at_ms = excluded.last_received_at_ms
-    `),
-    upsertQueued: db.prepare(`
+    `,
+    upsertQueued: `
       INSERT INTO calls (run_id, call_id, queued_at_ms, from_number, queue)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (run_id, call_id) DO UPDATE SET
@@ -94,8 +93,8 @@ function prepareStatements(db) {
         queue = CASE
           WHEN calls.queued_at_ms IS NULL OR excluded.queued_at_ms < calls.queued_at_ms
           THEN excluded.queue ELSE calls.queue END
-    `),
-    upsertAnswered: db.prepare(`
+    `,
+    upsertAnswered: `
       INSERT INTO calls (run_id, call_id, answered_at_ms, agent_id)
       VALUES (?, ?, ?, ?)
       ON CONFLICT (run_id, call_id) DO UPDATE SET
@@ -105,8 +104,8 @@ function prepareStatements(db) {
         agent_id = CASE
           WHEN calls.answered_at_ms IS NULL OR excluded.answered_at_ms < calls.answered_at_ms
           THEN excluded.agent_id ELSE calls.agent_id END
-    `),
-    upsertEnded: db.prepare(`
+    `,
+    upsertEnded: `
       INSERT INTO calls (run_id, call_id, ended_at_ms, end_reason)
       VALUES (?, ?, ?, ?)
       ON CONFLICT (run_id, call_id) DO UPDATE SET
@@ -116,14 +115,14 @@ function prepareStatements(db) {
         end_reason = CASE
           WHEN calls.ended_at_ms IS NULL OR excluded.ended_at_ms < calls.ended_at_ms
           THEN excluded.end_reason ELSE calls.end_reason END
-    `),
-    upsertRinging: db.prepare(`
+    `,
+    upsertRinging: `
       INSERT INTO calls (run_id, call_id, agent_id)
       VALUES (?, ?, ?)
       ON CONFLICT (run_id, call_id) DO UPDATE SET
         agent_id = COALESCE(calls.agent_id, excluded.agent_id)
-    `),
-    upsertAgentStatus: db.prepare(`
+    `,
+    upsertAgentStatus: `
       INSERT INTO agents (run_id, agent_id, status, status_at_ms, name)
       VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (run_id, agent_id) DO UPDATE SET
@@ -131,13 +130,12 @@ function prepareStatements(db) {
         status_at_ms = excluded.status_at_ms,
         name = COALESCE(excluded.name, agents.name)
       WHERE excluded.status_at_ms > agents.status_at_ms
-    `),
-  };
-}
+    `,
+};
 
-function createApplyTransaction(db, stmts) {
-  return db.transaction((event, payload, receivedAtMs) => {
-    const inserted = stmts.insertEvent.run(
+function createApplyTransaction(db) {
+  return (event, payload, receivedAtMs) => db.transaction(async (tx) => {
+    const inserted = await tx.execute(SQL.insertEvent, [
       event.run_id,
       event.event_id,
       event.type,
@@ -146,33 +144,33 @@ function createApplyTransaction(db, stmts) {
       event.agent_id,
       payload,
       receivedAtMs,
-    );
-    if (inserted.changes === 0) return 'duplicate';
+    ]);
+    if (inserted.rowsAffected === 0) return 'duplicate';
 
-    stmts.upsertRun.run(event.run_id, event.occurred_at_ms, receivedAtMs, receivedAtMs);
+    await tx.execute(SQL.upsertRun, [event.run_id, event.occurred_at_ms, receivedAtMs, receivedAtMs]);
 
     if (event.type === 'call.queued') {
-      stmts.upsertQueued.run(
+      await tx.execute(SQL.upsertQueued, [
         event.run_id,
         event.call_id,
         event.occurred_at_ms,
         optionalString(event.data.from),
         optionalString(event.data.queue),
-      );
+      ]);
     } else if (event.type === 'call.answered') {
-      stmts.upsertAnswered.run(event.run_id, event.call_id, event.occurred_at_ms, event.agent_id);
+      await tx.execute(SQL.upsertAnswered, [event.run_id, event.call_id, event.occurred_at_ms, event.agent_id]);
     } else if (event.type === 'call.ended') {
-      stmts.upsertEnded.run(event.run_id, event.call_id, event.occurred_at_ms, event.data.reason);
+      await tx.execute(SQL.upsertEnded, [event.run_id, event.call_id, event.occurred_at_ms, event.data.reason]);
     } else if (event.type === 'call.ringing') {
-      stmts.upsertRinging.run(event.run_id, event.call_id, event.agent_id);
+      await tx.execute(SQL.upsertRinging, [event.run_id, event.call_id, event.agent_id]);
     } else if (event.type === 'agent.status_changed') {
-      stmts.upsertAgentStatus.run(
+      await tx.execute(SQL.upsertAgentStatus, [
         event.run_id,
         event.agent_id,
         event.data.status,
         event.occurred_at_ms,
         optionalString(event.data.name),
-      );
+      ]);
     }
 
     return 'stored';
@@ -180,9 +178,9 @@ function createApplyTransaction(db, stmts) {
 }
 
 export function createWebhookHandler(db, secret) {
-  const applyTransaction = createApplyTransaction(db, prepareStatements(db));
+  const applyTransaction = createApplyTransaction(db);
 
-  return (req, res) => {
+  return async (req, res) => {
     const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
 
     if (!verifySignature(rawBody, req.get('X-Signature'), secret)) {
@@ -207,7 +205,7 @@ export function createWebhookHandler(db, secret) {
     }
 
     try {
-      const result = applyTransaction(event, payload, Date.now());
+      const result = await applyTransaction(event, payload, Date.now());
       return res.status(200).json({ ok: true, duplicate: result === 'duplicate' });
     } catch (err) {
       console.error('Failed to store webhook event:', err);
