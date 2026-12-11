@@ -29,6 +29,12 @@ export function createApp(db, secret) {
   app.get('/health', (req, res) => {
     res.json({ ok: true });
   });
+  app.use((err, req, res, next) => {
+    const status = err.status ?? err.statusCode ?? 500;
+    if (status >= 500) console.error(err);
+    const message = status === 413 ? 'payload too large' : status >= 500 ? 'internal error' : 'bad request';
+    res.status(status).json({ error: message });
+  });
   return app;
 }
 

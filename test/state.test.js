@@ -3,6 +3,7 @@ import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { createDb } from '../src/db.js';
 import { createApp } from '../src/server.js';
+import { getRuns, getState } from '../src/stats.js';
 
 const SECRET = 'test-secret';
 const T0 = Date.parse('2026-01-15T23:50:00.000Z');
@@ -93,10 +94,19 @@ test('recent calls carry derived outcomes sorted by last activity', async (t) =>
   assert.equal(state.agents.length, 0);
 });
 
+test('latest run tie-breaks by insertion order when received times are equal', () => {
+  const db = createDb(':memory:');
+  const insert = db.prepare('INSERT INTO runs (run_id, max_occurred_at_ms, first_received_at_ms, last_received_at_ms) VALUES (?, ?, ?, ?)');
+  insert.run('first', 1000, 5000, 5000);
+  insert.run('second', 1000, 5000, 5000);
+  assert.deepEqual(getRuns(db).map((r) => r.run_id), ['second', 'first']);
+  assert.equal(getState(db, undefined).run_id, 'second');
+  db.close();
+});
+
 test('runs list is newest-activity first with call counts', async (t) => {
   const base = await startServer(t);
   await send(base, 'older', 'call.queued', 0, { call_id: 'c1', data: {} });
-  await new Promise((resolve) => setTimeout(resolve, 5));
   await send(base, 'newer', 'call.queued', 0, { call_id: 'c1', data: {} });
   await send(base, 'newer', 'call.queued', 0, { call_id: 'c2', data: {} });
 

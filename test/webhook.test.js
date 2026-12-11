@@ -117,6 +117,37 @@ test('agent status follows latest occurred_at, not arrival order', async (t) => 
   assert.equal(agent.name, 'Agent 1');
 });
 
+test('earlier semantic duplicates arriving second overwrite timestamp and companion fields', async (t) => {
+  const { db, base } = await startServer(t);
+  await post(base, { event_id: 'e1', run_id: 'r1', type: 'call.queued', occurred_at: at(10), call_id: 'c1', data: { from: '+late', queue: 'sales' } });
+  await post(base, { event_id: 'e2', run_id: 'r1', type: 'call.queued', occurred_at: at(5), call_id: 'c1', data: { from: '+early', queue: 'support' } });
+  await post(base, { event_id: 'e3', run_id: 'r1', type: 'call.answered', occurred_at: at(20), call_id: 'c1', agent_id: 'late-agent' });
+  await post(base, { event_id: 'e4', run_id: 'r1', type: 'call.answered', occurred_at: at(15), call_id: 'c1', agent_id: 'early-agent' });
+  await post(base, { event_id: 'e5', run_id: 'r1', type: 'call.ended', occurred_at: at(90), call_id: 'c1', data: { reason: 'completed' } });
+  await post(base, { event_id: 'e6', run_id: 'r1', type: 'call.ended', occurred_at: at(80), call_id: 'c1', data: { reason: 'abandoned' } });
+  const call = db.prepare('SELECT * FROM calls WHERE call_id = ?').get('c1');
+  assert.equal(call.queued_at_ms, Date.parse(at(5)));
+  assert.equal(call.from_number, '+early');
+  assert.equal(call.queue, 'support');
+  assert.equal(call.answered_at_ms, Date.parse(at(15)));
+  assert.equal(call.agent_id, 'early-agent');
+  assert.equal(call.ended_at_ms, Date.parse(at(80)));
+  assert.equal(call.end_reason, 'abandoned');
+});
+
+test('oversized body returns a JSON 413, not an HTML error page', async (t) => {
+  const { base } = await startServer(t);
+  const raw = 'x'.repeat(1024 * 1024 + 1);
+  const res = await fetch(`${base}/webhooks/calls`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-signature': sign(raw) },
+    body: raw,
+  });
+  assert.equal(res.status, 413);
+  const json = await res.json();
+  assert.equal(typeof json.error, 'string');
+});
+
 test('run clock tracks max occurred_at in the run', async (t) => {
   const { db, base } = await startServer(t);
   await post(base, { event_id: 'e1', run_id: 'r1', type: 'call.queued', occurred_at: at(30), call_id: 'c1', data: {} });

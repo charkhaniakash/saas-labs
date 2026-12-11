@@ -68,13 +68,13 @@ export function getRuns(db) {
     FROM runs r
     LEFT JOIN calls c ON c.run_id = r.run_id
     GROUP BY r.run_id
-    ORDER BY r.last_received_at_ms DESC
+    ORDER BY r.last_received_at_ms DESC, r.rowid DESC
   `).all();
 }
 
 function latestRunId(db) {
   const row = db.prepare(`
-    SELECT run_id FROM runs ORDER BY last_received_at_ms DESC LIMIT 1
+    SELECT run_id FROM runs ORDER BY last_received_at_ms DESC, rowid DESC LIMIT 1
   `).get();
   return row ? row.run_id : null;
 }
