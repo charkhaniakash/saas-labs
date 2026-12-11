@@ -4,19 +4,336 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Live Call Center Dashboard</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --border: #e2e5ea;
+      --text: #17202b;
+      --muted: #667085;
+      --green: #067647;
+      --green-bg: #dcfae6;
+      --red: #b42318;
+      --red-bg: #fee4e2;
+      --blue: #175cd3;
+      --blue-bg: #e0eaff;
+      --amber: #b54708;
+      --amber-bg: #fef0c7;
+      --gray-bg: #eaecf0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 40px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 22px; margin: 0; flex: 1 1 auto; }
+    .controls { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    select {
+      font: inherit; font-size: 14px; padding: 6px 8px; max-width: 340px;
+      border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text);
+    }
+    .conn { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--amber); display: inline-block; }
+    .dot.ok { background: var(--green); }
+    .dot.bad { background: var(--red); }
+    .clock { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .cards {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    }
+    .card .label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .card .value { font-size: 28px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .card .value.bad { color: var(--red); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; overflow-x: auto;
+    }
+    .panel h2 { font-size: 16px; margin: 0 0 4px; }
+    .panel .sub { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th {
+      text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+      color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border);
+    }
+    td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty { color: var(--muted); text-align: center; padding: 18px 8px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .wait-long { color: var(--red); font-weight: 650; }
+    .pill {
+      display: inline-block; padding: 2px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; white-space: nowrap;
+    }
+    .pill.available, .pill.completed { background: var(--green-bg); color: var(--green); }
+    .pill.on_call, .pill.in_progress { background: var(--blue-bg); color: var(--blue); }
+    .pill.break, .pill.waiting { background: var(--amber-bg); color: var(--amber); }
+    .pill.offline, .pill.abandoned { background: var(--red-bg); color: var(--red); }
+    .hint {
+      background: var(--amber-bg); color: var(--amber); border-radius: 10px;
+      padding: 12px 16px; font-size: 14px; margin-bottom: 16px;
+    }
+    .hint[hidden] { display: none; }
+    footer { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  </style>
 </head>
 <body>
-  <h1>Live Call Center Dashboard</h1>
-  <p id="status">Starting…</p>
+  <div class="wrap">
+    <header>
+      <h1>Live Call Center Dashboard</h1>
+      <div class="controls">
+        <span class="clock" id="clock">Simulated time —</span>
+        <label>Run
+          <select id="runSelect" disabled><option value="">No runs yet</option></select>
+        </label>
+        <span class="conn"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></span>
+      </div>
+    </header>
+
+    <div class="hint" id="emptyHint" hidden>No simulator runs received yet. Start a simulator run against this server and it will appear here.</div>
+
+    <section class="cards">
+      <div class="card"><div class="label">Total calls</div><div class="value" id="statTotal">0</div></div>
+      <div class="card"><div class="label">Answered</div><div class="value" id="statAnswered">0</div></div>
+      <div class="card"><div class="label">Abandoned</div><div class="value" id="statAbandoned">0</div></div>
+      <div class="card"><div class="label">In progress</div><div class="value" id="statInProgress">0</div></div>
+      <div class="card"><div class="label">Waiting</div><div class="value" id="statWaiting">0</div></div>
+      <div class="card"><div class="label">Avg wait</div><div class="value" id="statAvgWait">0.0s</div></div>
+      <div class="card"><div class="label">SLA (≤20s)</div><div class="value" id="statSla">0.0%</div></div>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>Calls waiting</h2>
+        <div class="sub">Longest waiting first · wait time on the run's simulated clock</div>
+        <table>
+          <thead><tr><th>Caller</th><th>Queue</th><th class="num">Waited</th></tr></thead>
+          <tbody id="waitingBody"></tbody>
+        </table>
+      </section>
+
+      <section class="panel">
+        <h2>Agents</h2>
+        <div class="sub" id="agentSummary">—</div>
+        <table>
+          <thead><tr><th>Agent</th><th>Status</th></tr></thead>
+          <tbody id="agentsBody"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h2>Recent calls</h2>
+      <table>
+        <thead>
+          <tr><th>Caller</th><th>Queue</th><th>Agent</th><th>Outcome</th><th class="num">Wait</th><th class="num">Last activity (sim)</th></tr>
+        </thead>
+        <tbody id="recentBody"></tbody>
+      </table>
+    </section>
+
+    <footer>Wait times use the latest event time in the selected run (simulated clock), not wall-clock time. Dashboard polls every second and recovers automatically after a disconnect.</footer>
+  </div>
+
   <script>
-    fetch('/health')
-      .then((res) => res.json())
-      .then((data) => {
-        document.getElementById('status').textContent = data.ok ? 'Server is running.' : 'Server error.';
-      })
-      .catch(() => {
-        document.getElementById('status').textContent = 'Could not reach server.';
-      });
+    const POLL_MS = 1000;
+    const urlParams = new URLSearchParams(location.search);
+    let selectedRun = urlParams.get('run_id');
+    let manualSelection = Boolean(selectedRun);
+    let fetching = false;
+    let lastState = null;
+    let fetchedWallMs = null;
+    let optionsSignature = '';
+
+    const $ = (id) => document.getElementById(id);
+    const runSelect = $('runSelect');
+
+    function esc(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function fmtDuration(seconds) {
+      if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—';
+      const total = Math.max(0, Math.floor(seconds));
+      const h = Math.floor(total / 3600);
+      const m = Math.floor((total % 3600) / 60);
+      const s = total % 60;
+      const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+      return (h > 0 ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+    }
+
+    function fmtTime(ms) {
+      if (ms === null || ms === undefined) return '—';
+      return new Date(ms).toISOString().slice(11, 19);
+    }
+
+    function simNowMs() {
+      if (!lastState || lastState.clock_ms === null || fetchedWallMs === null) return null;
+      return lastState.clock_ms + (Date.now() - fetchedWallMs);
+    }
+
+    function pill(text, cls) {
+      return '<span class="pill ' + esc(cls) + '">' + esc(text) + '</span>';
+    }
+
+    const AGENT_LABELS = { available: 'Available', on_call: 'On call', break: 'Break', offline: 'Offline' };
+    const OUTCOME_LABELS = { completed: 'Completed', abandoned: 'Abandoned', in_progress: 'In progress', waiting: 'Waiting' };
+
+    function setConnection(ok, text) {
+      $('connDot').className = 'dot ' + (ok ? 'ok' : 'bad');
+      $('connText').textContent = text;
+    }
+
+    function updateRunOptions(runs) {
+      const signature = runs.map((r) => r.run_id).join('|');
+      if (!manualSelection && runs.length > 0) selectedRun = runs[0].run_id;
+      if (signature === optionsSignature) {
+        if (selectedRun) runSelect.value = selectedRun;
+        return;
+      }
+      optionsSignature = signature;
+      if (runs.length === 0) {
+        runSelect.disabled = true;
+        runSelect.innerHTML = '<option value="">No runs yet</option>';
+        if (!manualSelection) selectedRun = null;
+        return;
+      }
+      runSelect.disabled = false;
+      runSelect.innerHTML = runs.map((run) =>
+        '<option value="' + esc(run.run_id) + '">' + esc(run.run_id) + ' (' + esc(run.total_calls) + ' calls)</option>'
+      ).join('');
+      if (selectedRun && runs.some((run) => run.run_id === selectedRun)) {
+        runSelect.value = selectedRun;
+      } else {
+        selectedRun = runs[0].run_id;
+        runSelect.value = selectedRun;
+        if (!manualSelection) {
+          /* follow the latest run */
+        }
+      }
+    }
+
+    function renderWaiting() {
+      const body = $('waitingBody');
+      if (!lastState || lastState.waiting_calls.length === 0) {
+        body.innerHTML = '<tr><td class="empty" colspan="3">No calls waiting</td></tr>';
+        return;
+      }
+      const now = simNowMs();
+      body.innerHTML = lastState.waiting_calls.map((call) => {
+        const wait = call.queued_at_ms === null || now === null
+          ? null
+          : Math.max(0, (now - call.queued_at_ms) / 1000);
+        const waitClass = wait !== null && wait > 20 ? ' class="num wait-long"' : ' class="num"';
+        return '<tr><td>' + esc(call.from_number || call.call_id) +
+          '</td><td>' + esc(call.queue || '—') +
+          '</td><td' + waitClass + '>' + fmtDuration(wait) + '</td></tr>';
+      }).join('');
+    }
+
+    function render() {
+      const state = lastState;
+      if (!state) return;
+      const stats = state.stats;
+
+      $('clock').textContent = 'Simulated time ' + fmtTime(simNowMs());
+      $('emptyHint').hidden = Boolean(state.run_id);
+
+      $('statTotal').textContent = stats.total_calls;
+      $('statAnswered').textContent = stats.answered;
+      $('statAbandoned').textContent = stats.abandoned;
+      $('statInProgress').textContent = stats.in_progress;
+      $('statWaiting').textContent = stats.waiting;
+      $('statAvgWait').textContent = Number(stats.avg_wait_seconds).toFixed(1) + 's';
+      const slaEl = $('statSla');
+      slaEl.textContent = Number(stats.sla_percent).toFixed(1) + '%';
+      slaEl.classList.toggle('bad', (stats.answered + stats.abandoned) > 0 && stats.sla_percent < 80);
+
+      const a = stats.agents;
+      $('agentSummary').textContent =
+        a.available + ' available · ' + a.on_call + ' on call · ' + a.break + ' on break · ' + a.offline + ' offline';
+
+      renderWaiting();
+
+      $('agentsBody').innerHTML = state.agents.length === 0
+        ? '<tr><td class="empty" colspan="2">No agents yet</td></tr>'
+        : state.agents.map((agent) =>
+            '<tr><td>' + esc(agent.name || agent.agent_id) +
+            (agent.name ? ' <span class="muted">' + esc(agent.agent_id) + '</span>' : '') +
+            '</td><td>' + pill(AGENT_LABELS[agent.status] || agent.status, agent.status) + '</td></tr>'
+          ).join('');
+
+      $('recentBody').innerHTML = state.recent_calls.length === 0
+        ? '<tr><td class="empty" colspan="6">No calls yet</td></tr>'
+        : state.recent_calls.map((call) => {
+            const lastActivity = call.ended_at_ms ?? call.answered_at_ms ?? call.queued_at_ms;
+            return '<tr><td>' + esc(call.from_number || call.call_id) +
+              '</td><td>' + esc(call.queue || '—') +
+              '</td><td>' + esc(call.agent_id || '—') +
+              '</td><td>' + pill(OUTCOME_LABELS[call.outcome] || call.outcome, call.outcome) +
+              '</td><td class="num">' + fmtDuration(call.wait_seconds) +
+              '</td><td class="num">' + fmtTime(lastActivity) + '</td></tr>';
+          }).join('');
+    }
+
+    async function refresh() {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const runsRes = await fetch('/api/runs');
+        if (!runsRes.ok) throw new Error('runs request failed');
+        const runsData = await runsRes.json();
+        updateRunOptions(runsData.runs || []);
+
+        const stateUrl = manualSelection || selectedRun
+          ? '/api/state?run_id=' + encodeURIComponent(selectedRun || '')
+          : '/api/state';
+        const stateRes = await fetch(stateUrl);
+        if (!stateRes.ok) throw new Error('state request failed');
+        lastState = await stateRes.json();
+        fetchedWallMs = Date.now();
+
+        if (!manualSelection && lastState.run_id) selectedRun = lastState.run_id;
+        render();
+        setConnection(true, 'Live · updated ' + new Date().toLocaleTimeString());
+      } catch {
+        setConnection(false, 'Reconnecting…');
+      } finally {
+        fetching = false;
+      }
+    }
+
+    runSelect.addEventListener('change', () => {
+      manualSelection = true;
+      selectedRun = runSelect.value;
+      lastState = null;
+      fetchedWallMs = null;
+      refresh();
+    });
+
+    refresh();
+    setInterval(refresh, POLL_MS);
+    setInterval(() => {
+      if (lastState) {
+        $('clock').textContent = 'Simulated time ' + fmtTime(simNowMs());
+        renderWaiting();
+      }
+    }, 500);
   </script>
 </body>
 </html>

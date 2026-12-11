@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createDb } from './db.js';
 import { createWebhookHandler } from './webhook.js';
-import { getStats } from './stats.js';
+import { getRuns, getState, getStats } from './stats.js';
 
 try {
   process.loadEnvFile();
@@ -18,6 +18,12 @@ export function createApp(db, secret) {
   app.post('/webhooks/calls', express.raw({ type: '*/*', limit: '1mb' }), createWebhookHandler(db, secret));
   app.get('/api/stats', (req, res) => {
     res.json(getStats(db, req.query.run_id));
+  });
+  app.get('/api/runs', (req, res) => {
+    res.json({ runs: getRuns(db) });
+  });
+  app.get('/api/state', (req, res) => {
+    res.json(getState(db, req.query.run_id));
   });
   app.use(express.static(publicDir));
   app.get('/health', (req, res) => {

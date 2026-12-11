@@ -57,3 +57,105 @@ export function getStats(db, runId) {
     agents,
   };
 }
+
+export function getRuns(db) {
+  return db.prepare(`
+    SELECT
+      r.run_id,
+      r.max_occurred_at_ms,
+      r.last_received_at_ms,
+      COUNT(c.call_id) AS total_calls
+    FROM runs r
+    LEFT JOIN calls c ON c.run_id = r.run_id
+    GROUP BY r.run_id
+    ORDER BY r.last_received_at_ms DESC
+  `).all();
+}
+
+function latestRunId(db) {
+  const row = db.prepare(`
+    SELECT run_id FROM runs ORDER BY last_received_at_ms DESC LIMIT 1
+  `).get();
+  return row ? row.run_id : null;
+}
+
+function deriveOutcome(call) {
+  if (call.ended_at_ms !== null) {
+    if (call.answered_at_ms !== null) return 'completed';
+    return call.end_reason === 'abandoned' ? 'abandoned' : 'completed';
+  }
+  return call.answered_at_ms !== null ? 'in_progress' : 'waiting';
+}
+
+function waitSeconds(fromMs, toMs) {
+  if (fromMs === null || toMs === null || toMs < fromMs) return null;
+  return (toMs - fromMs) / 1000;
+}
+
+export function getState(db, runId) {
+  const rid = typeof runId === 'string' && runId.length > 0 ? runId : latestRunId(db);
+
+  if (!rid) {
+    return {
+      run_id: null,
+      clock_ms: null,
+      stats: getStats(db, ''),
+      waiting_calls: [],
+      agents: [],
+      recent_calls: [],
+    };
+  }
+
+  const runRow = db.prepare('SELECT max_occurred_at_ms FROM runs WHERE run_id = ?').get(rid);
+  const clockMs = runRow ? runRow.max_occurred_at_ms : null;
+
+  const waitingCalls = db.prepare(`
+    SELECT call_id, from_number, queue, queued_at_ms, agent_id
+    FROM calls
+    WHERE run_id = ? AND answered_at_ms IS NULL AND ended_at_ms IS NULL
+    ORDER BY queued_at_ms IS NULL, queued_at_ms ASC
+  `).all(rid).map((call) => ({
+    call_id: call.call_id,
+    from_number: call.from_number,
+    queue: call.queue,
+    queued_at_ms: call.queued_at_ms,
+    wait_seconds: waitSeconds(call.queued_at_ms, clockMs),
+    agent_id: call.agent_id,
+  }));
+
+  const agents = db.prepare(`
+    SELECT agent_id, name, status, status_at_ms
+    FROM agents
+    WHERE run_id = ?
+    ORDER BY name IS NULL, name ASC, agent_id ASC
+  `).all(rid);
+
+  const recentCalls = db.prepare(`
+    SELECT call_id, from_number, queue, agent_id,
+      queued_at_ms, answered_at_ms, ended_at_ms, end_reason
+    FROM calls
+    WHERE run_id = ?
+    ORDER BY COALESCE(ended_at_ms, answered_at_ms, queued_at_ms, 0) DESC
+    LIMIT 20
+  `).all(rid).map((call) => ({
+    call_id: call.call_id,
+    from_number: call.from_number,
+    queue: call.queue,
+    agent_id: call.agent_id,
+    queued_at_ms: call.queued_at_ms,
+    answered_at_ms: call.answered_at_ms,
+    ended_at_ms: call.ended_at_ms,
+    end_reason: call.end_reason,
+    outcome: deriveOutcome(call),
+    wait_seconds: waitSeconds(call.queued_at_ms, call.answered_at_ms),
+  }));
+
+  return {
+    run_id: rid,
+    clock_ms: clockMs,
+    stats: getStats(db, rid),
+    waiting_calls: waitingCalls,
+    agents,
+    recent_calls: recentCalls,
+  };
+}
