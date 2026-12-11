@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Call Center Dashboard</title>
+</head>
+<body>
+  <h1>Live Call Center Dashboard</h1>
+  <p id="status">Starting…</p>
+  <script>
+    fetch('/health')
+      .then((res) => res.json())
+      .then((data) => {
+        document.getElementById('status').textContent = data.ok ? 'Server is running.' : 'Server error.';
+      })
+      .catch(() => {
+        document.getElementById('status').textContent = 'Could not reach server.';
+      });
+  </script>
+</body>
+</html>
